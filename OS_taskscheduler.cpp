@@ -76,6 +76,36 @@ struct cmp{
     }
 };
 
+unordered_map<string,int> generate_indegree(const unordered_map<string,Task>& tasks){
+    unordered_map<string,int> indegree;
+    for(auto it:tasks){
+        string id=it.first;
+        vector<string> dependency_vector=it.second.deps;
+        for(auto s:dependency_vector){
+            indegree[id]++;
+        }
+        if(indegree.find(id)==indegree.end()){
+            indegree[id]=0;
+        }
+    }
+    return indegree;
+}
+
+unordered_map<string,vector<string>> generate_graph(const unordered_map<string,Task>& tasks){
+    unordered_map<string,vector<string>> graph;
+    for(auto it:tasks){
+        string id=it.first;
+        vector<string> dependency_vector=it.second.deps;
+        for(auto s:dependency_vector){
+            graph[s].push_back(id);
+        }
+        if(graph.find(id)==graph.end()){
+            graph[id]={};
+        }
+    }
+    return graph;
+}
+
 vector<string> order_status(unordered_map<string,Task>& tasks){
     // we first need to check if there exists a cycle or not!
     int time=0;
@@ -83,28 +113,8 @@ vector<string> order_status(unordered_map<string,Task>& tasks){
         throw runtime_error("User has not entered any task!");
     }
     vector<string> ans;
-    unordered_map<string,int> indegree; 
-    // let us first create an indegree map which stores the Task and it's indegree
-    unordered_map<string,vector<string>> graph;
-    for(auto it:tasks){
-        // need to store a pointer to that task
-        string id=it.first;
-        vector<string> dependency_vector=it.second.deps;
-        // iterate on the dependency vector and increase their indegree
-        // if a task is independednt then it will never come on my dependency array
-        // so the indegree of such tasks must be 0
-        for(auto s:dependency_vector){
-            indegree[id]++;
-            graph[s].push_back(id);
-        }
-        if(indegree.find(id)==indegree.end()){
-            indegree[id]=0;
-        }
-        if(graph.find(id)==graph.end()){
-            graph[id]={};
-        }
-    }
-    // indegree implementation and graph implementation done
+    unordered_map<string,int> indegree=generate_indegree(tasks);
+    unordered_map<string,vector<string>> graph=generate_graph(tasks);
     priority_queue<Task,vector<Task>,cmp> pq;
     for(auto it:indegree){
         if(it.second==0){
@@ -130,6 +140,10 @@ vector<string> order_status(unordered_map<string,Task>& tasks){
     }
     return ans;
 }
+
+// scheduling on the basis of priority and also on the basis of resources available and also on the basis of dependencies
+// let us first implement this considering only one resource and then we will move on to multiple resources
+
 
 
 int main() {
