@@ -1,0 +1,221 @@
+#include <iostream>
+#include <vector>
+#include <string>
+#include <algorithm>
+#include <sstream>
+#include <set>
+#include <unordered_map>
+#include <stdexcept>
+#include <queue>
+
+using namespace std;
+
+set<string> ALLOWED_INPUTS = {
+    "TASK",
+    "DEPEND",
+    "REQUIRE",
+    "RESOURCE",
+    "RUN",
+    "STATUS",
+    "ORDER",
+    "FAIL",
+    "RETRY",
+    "END"
+};
+
+struct Resource_usage{
+    string resource_name_used;
+    int capacity_used;
+};
+
+struct Resource{
+    string name;
+    int total_capacity;
+};
+
+struct Task{
+    string id;
+    int duration;
+    int priority=0;
+    vector<string> deps;
+    Resource_usage resource_taken; // resources required
+};
+
+vector<string> input_func(string line){
+    stringstream ss(line);
+    string token;
+    vector<string>ans;
+    while(getline(ss,token,' ')){
+        ans.push_back(token);
+    }
+    return ans;
+}
+
+void print_tasks(const unordered_map<string,Task>& tasks){
+    for(auto it:tasks){
+        cout<<"Task ID: "<<it.second.id<<" Duration: "<<it.second.duration<<" Priority: "<<it.second.priority<<endl;
+        if(!it.second.deps.empty()){
+            cout<<"Dependencies: ";
+            for(auto dep:it.second.deps){
+                cout<<dep<<" ";
+            }
+            cout<<endl;
+        }
+    }
+
+}
+
+// now we need to make the graph and also need to check the dependency
+
+struct cmp{
+    bool operator()(const Task&a, const Task&b)const{
+        if(a.priority==b.priority){
+            return a.id[0]>b.id[0];
+        }
+        return a.priority < b.priority;
+    }
+};
+
+vector<string> order_status(unordered_map<string,Task>& tasks){
+    // we first need to check if there exists a cycle or not!
+    int time=0;
+    if(tasks.empty()){
+        throw runtime_error("User has not entered any task!");
+    }
+    vector<string> ans;
+    unordered_map<string,int> indegree; 
+    // let us first create an indegree map which stores the Task and it's indegree
+    unordered_map<string,vector<string>> graph;
+    for(auto it:tasks){
+        // need to store a pointer to that task
+        string id=it.first;
+        vector<string> dependency_vector=it.second.deps;
+        // iterate on the dependency vector and increase their indegree
+        // if a task is independednt then it will never come on my dependency array
+        // so the indegree of such tasks must be 0
+        for(auto s:dependency_vector){
+            indegree[id]++;
+            graph[s].push_back(id);
+        }
+        if(indegree.find(id)==indegree.end()){
+            indegree[id]=0;
+        }
+        if(graph.find(id)==graph.end()){
+            graph[id]={};
+        }
+    }
+    // indegree implementation and graph implementation done
+    priority_queue<Task,vector<Task>,cmp> pq;
+    for(auto it:indegree){
+        if(it.second==0){
+            pq.push(tasks[it.first]);
+        }
+    }
+    while(!pq.empty()){
+        Task curr=pq.top();
+        pq.pop();
+        ans.push_back(curr.id);
+        for(auto it:graph[curr.id]){
+            // now I will be iterating on the neighbours of this id
+            indegree[it]--;
+            if(indegree[it]==0){
+                pq.push(tasks[it]);
+            }
+        }
+    }
+    // now I have the toposort
+    if(ans.size()!=tasks.size()){
+        // we report and skip this part
+        return {"CYCLE DETECTED"};
+    }
+    return ans;
+}
+
+
+int main() {
+    ios_base::sync_with_stdio(false);
+    unordered_map<string,Task> tasks;
+    cin.tie(NULL);
+    while(true){
+    string line;
+    getline(cin,line);
+    vector<string> v=input_func(line);
+    if(ALLOWED_INPUTS.find(v[0])==ALLOWED_INPUTS.end()){
+        cout<<"Invalid command!"<<endl;
+        return 0;
+    }
+    if(v[0]=="TASK"){
+        if(v.size()<4){
+            cout<<"Invalid TASK command format!"<<endl;
+            return 0;
+        }
+        Task t;
+        t.id=v[1];
+        t.duration=stoi(v[2]);
+        t.priority=stoi(v[3]);
+        tasks[t.id]=t;
+    }
+    else if(v[0]=="DEPEND"){
+        if(v.size()<3){
+            cout<<"Invalid DEPEND command format!"<<endl;
+            return 0;
+        }
+        if(tasks.find(v[2])==tasks.end()){
+            cout<<"Task not found!"<<endl;
+            return 0;
+        }
+        tasks[v[1]].deps.push_back(v[2]);
+    }
+    else if(v[0]=="REQUIRE"){
+        if(v.size()<4){
+            cout<<"Invalid REQUIRE command format!"<<endl;
+            return 0;
+        }
+        Resource_usage ru;
+        ru.resource_name_used=v[2];
+        ru.capacity_used=stoi(v[3]);
+        cout<<"REQUIRE "<<v[1]<<" "<<ru.resource_name_used<<" "<<ru.capacity_used<<endl;
+        string task_id=v[1];
+        if(tasks.find(task_id)==tasks.end()){
+            cout<<"Task not found!"<<endl;
+            return 0;
+        }
+        tasks[task_id].resource_taken=ru;
+    }
+    else if(v[0]=="RESOURCE"){
+        if(v.size()<3){
+            cout<<"Invalid RESOURCE command format!"<<endl;
+            return 0;
+        }
+        Resource r;
+        r.name=v[1];
+        r.total_capacity=stoi(v[2]);
+        cout<<"RESOURCE "<<r.name<<" "<<r.total_capacity<<endl;
+    }
+    else if(v[0]=="RUN"){
+        vector<string> topo_order=order_status(tasks);
+        for(auto it:topo_order){
+            cout<<it<<endl;
+        }
+    }
+    else if(v[0]=="STATUS"){
+        cout<<"STATUS"<<endl;
+    }
+    else if(v[0]=="ORDER"){
+        cout<<"ORDER"<<endl;
+    }
+    else if(v[0]=="FAIL"){
+        cout<<"FAIL"<<endl;
+    }
+    else if(v[0]=="RETRY"){
+        cout<<"RETRY"<<endl;
+    }else if(v[0]=="END"){
+        cout<<"END"<<endl;
+        break;
+    }
+} 
+
+    // print_tasks(tasks);
+    return 0;
+}
+
