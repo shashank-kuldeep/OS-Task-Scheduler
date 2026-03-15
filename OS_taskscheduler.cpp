@@ -24,13 +24,13 @@ set<string> ALLOWED_INPUTS = {
 };
 
 struct Resource_usage{
-    string resource_name_used;
+    string resource_name_used; 
     int capacity_used;
 };
 
 struct Resource{
-    string name;
-    int total_capacity;
+    string name; // name of the resource
+    int total_capacity; // total capacity of the resource
 };
 
 struct Task{
@@ -70,7 +70,7 @@ void print_tasks(const unordered_map<string,Task>& tasks){
 struct cmp{
     bool operator()(const Task&a, const Task&b)const{
         if(a.priority==b.priority){
-            return a.id[0]>b.id[0];
+            return a.id>b.id;
         }
         return a.priority < b.priority;
     }
@@ -108,7 +108,6 @@ unordered_map<string,vector<string>> generate_graph(const unordered_map<string,T
 
 vector<string> order_status(unordered_map<string,Task>& tasks){
     // we first need to check if there exists a cycle or not!
-    int time=0;
     if(tasks.empty()){
         throw runtime_error("User has not entered any task!");
     }
@@ -143,12 +142,84 @@ vector<string> order_status(unordered_map<string,Task>& tasks){
 
 // scheduling on the basis of priority and also on the basis of resources available and also on the basis of dependencies
 // let us first implement this considering only one resource and then we will move on to multiple resources
+vector<string> schedule_tasks(unordered_map<string,Task>& tasks, unordered_map<string,Resource>& resources){
+    vector<string> topo_order=order_status(tasks);
+    if(topo_order.size()==1 && topo_order[0]=="CYCLE DETECTED"){
+        cout<<"CYCLE DETECTED"<<endl;
+        // later here we will also print the tasks involved in the cycle
+    }
+    auto indegree = generate_indegree(tasks);
+    auto graph = generate_graph(tasks);
+    priority_queue<Task,vector<Task>,cmp> ready;
+    for(auto it:indegree){
+        if(it.second==0){
+            ready.push(tasks[it.first]);
+        }
+    }
+    // ready queue is ready
+    struct RunningTask{
+        string id;
+        int finish_time;
+    };
 
+    struct finish_cmp{
+        bool operator()(const RunningTask &a,const RunningTask &b)const{
+            return a.finish_time > b.finish_time;
+        }
+    };
+
+    priority_queue<RunningTask,vector<RunningTask>,finish_cmp> running;
+    int time=0;
+    vector<string> execution_order;
+
+    unordered_map<string,int> available;
+
+    for(auto it:resources){
+        available[it.first]=it.second.total_capacity;
+    }
+
+    while(!ready.empty() || !running.empty()){
+        bool started=false;
+        while(!ready.empty()){
+            Task t=ready.top();
+            // now I need to check whether sufficient resources are available or not
+            auto &res=t.resource_taken;
+            if(available[res.resource_name_used]>=res.capacity_used){
+                ready.pop();
+                available[res.resource_name_used]-=res.capacity_used;
+                running.push({t.id,time+t.duration});
+                execution_order.push_back(t.id);
+                started=true;
+            }else{
+                break;
+            }
+        }
+        if(!started){
+            if(running.empty()){
+                break;
+            }
+            auto finished=running.top();
+            running.pop();
+            time=finished.finish_time;
+            Task &t=tasks[finished.id];
+            auto &res=t.resource_taken;
+            available[res.resource_name_used]+=res.capacity_used;
+            for(auto &nbr : graph[finished.id]){
+                indegree[nbr]--;
+
+                if(indegree[nbr] == 0)
+                    ready.push(tasks[nbr]);
+            }
+        }
+    }
+    return execution_order;
+}
 
 
 int main() {
     ios_base::sync_with_stdio(false);
     unordered_map<string,Task> tasks;
+    unordered_map<string,Resource> resources;// this map will store the resource name and their total capacity
     cin.tie(NULL);
     while(true){
     string line;
@@ -188,7 +259,6 @@ int main() {
         Resource_usage ru;
         ru.resource_name_used=v[2];
         ru.capacity_used=stoi(v[3]);
-        cout<<"REQUIRE "<<v[1]<<" "<<ru.resource_name_used<<" "<<ru.capacity_used<<endl;
         string task_id=v[1];
         if(tasks.find(task_id)==tasks.end()){
             cout<<"Task not found!"<<endl;
@@ -204,13 +274,16 @@ int main() {
         Resource r;
         r.name=v[1];
         r.total_capacity=stoi(v[2]);
-        cout<<"RESOURCE "<<r.name<<" "<<r.total_capacity<<endl;
+        resources[r.name]=r;
     }
     else if(v[0]=="RUN"){
-        vector<string> topo_order=order_status(tasks);
-        for(auto it:topo_order){
-            cout<<it<<endl;
+        // vector<string> topo_order=order_status(tasks); // this only stores the topological order
+        // But we need actual execution order which is based on the priority and also on the resources available and also on the dependencies
+        vector<string> result=schedule_tasks(tasks,resources);
+        for(auto it:result){
+            cout<<it<<" ";
         }
+        cout<<endl;
     }
     else if(v[0]=="STATUS"){
         cout<<"STATUS"<<endl;
