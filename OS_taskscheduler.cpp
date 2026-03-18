@@ -39,6 +39,9 @@ struct Task{
     int priority=0;
     vector<string> deps;
     Resource_usage resource_taken; // resources required
+    bool fail=0;
+    int retries=0; // retries will only come into picture if there is any failure of the task
+    // If the retries are 0, then definitely the task will be marked as failed and the dependents of this task will fail too
 };
 
 vector<string> input_func(string line){
@@ -140,23 +143,54 @@ vector<string> order_status(unordered_map<string,Task>& tasks){
     return ans;
 }
 
+void propagate_failure(
+    string id,
+    unordered_map<string, vector<string>>& graph,
+    unordered_map<string,int>& status,
+    int time
+){
+    queue<string> q;
+    q.push(id);
+
+    while(!q.empty()){
+        string curr = q.front(); q.pop();
+
+        for(auto &nbr : graph[curr]){
+            if(status[nbr] != 0) continue;
+
+            status[nbr] = -2; // dependency_failed
+
+            q.push(nbr);
+        }
+    }
+}
+// this function ensures that the dependents are marked as -2 in the status map
+
+
 // scheduling on the basis of priority and also on the basis of resources available and also on the basis of dependencies
 // let us first implement this considering only one resource and then we will move on to multiple resources
-vector<pair<string,pair<int,int>>> schedule_tasks(unordered_map<string,Task>& tasks, unordered_map<string,Resource>& resources,unordered_map<string,int>& status){
-    vector<string> topo_order=order_status(tasks);
+vector<pair<string,pair<int,int>>> schedule_tasks(
+    unordered_map<string,Task>& tasks,
+    unordered_map<string,Resource>& resources,
+    unordered_map<string,int>& status)
+{
+    vector<string> topo_order = order_status(tasks);
     if(topo_order.size()==1 && topo_order[0]=="CYCLE DETECTED"){
         cout<<"CYCLE DETECTED"<<endl;
-        // later here we will also print the tasks involved in the cycle
+        return {};
     }
+
     auto indegree = generate_indegree(tasks);
     auto graph = generate_graph(tasks);
+
     priority_queue<Task,vector<Task>,cmp> ready;
-    for(auto it:indegree){
+
+    for(auto &it:indegree){
         if(it.second==0){
             ready.push(tasks[it.first]);
         }
     }
-    // ready queue is ready
+
     struct RunningTask{
         string id;
         int finish_time;
@@ -169,53 +203,104 @@ vector<pair<string,pair<int,int>>> schedule_tasks(unordered_map<string,Task>& ta
     };
 
     priority_queue<RunningTask,vector<RunningTask>,finish_cmp> running;
-    int time=0;
-    vector<pair<string,pair<int,int>>> execution_order;
 
     unordered_map<string,int> available;
-
-    for(auto it:resources){
+    for(auto &it:resources){
         available[it.first]=it.second.total_capacity;
     }
 
+    int time=0;
+
+    vector<pair<string,pair<int,int>>> execution_order;
+
     while(!ready.empty() || !running.empty()){
-        bool started=false;
+
+        bool started = false;
+
         while(!ready.empty()){
-            Task t=ready.top();
-            // now I need to check whether sufficient resources are available or not
-            auto &res=t.resource_taken;
-            if(available[res.resource_name_used]>=res.capacity_used){
+
+            Task t = ready.top();
+
+            // agar already failed hai toh usko skip karo
+            if(status[t.id] != 0){
+                execution_order.push_back({t.id,{time,-1}}); // mark as failed in execution order
                 ready.pop();
-                available[res.resource_name_used]-=res.capacity_used;
-                running.push({t.id,time+t.duration});
-                execution_order.push_back({t.id,{time,time+t.duration}});
-                status[t.id]=1; // If the task is stored in this map, it means that the task has started as well as completed
-                started=true;
-            }else{
-                break;
+                continue;
             }
+
+            auto &res = t.resource_taken;
+
+            // check resource availability
+            if(available[res.resource_name_used] < res.capacity_used)
+                break;
+
+            ready.pop();
+
+            // FAILURE CASE
+            if(t.fail){
+
+                execution_order.push_back({t.id,{time,-1}});
+
+                if(tasks[t.id].retries > 0){
+                    tasks[t.id].retries--;
+                    // retry immediately at same tick
+                    ready.push(tasks[t.id]);
+                }
+                else{
+                    status[t.id] = -1; // permanent failure
+                    propagate_failure(t.id, graph, status, time);
+                }
+
+                started = true;
+                continue;
+            }
+
+            // NORMAL EXECUTION
+
+            available[res.resource_name_used] -= res.capacity_used;
+
+            running.push({t.id, time + t.duration});
+
+            execution_order.push_back({t.id,{time,time + t.duration}});
+
+            status[t.id] = 1; // completed (will actually complete later)
+
+            started = true;
         }
+
+        //  Advance time if nothing started
         if(!started){
-            if(running.empty()){
-                break;
-            }
-            auto finished=running.top();
+
+            if(running.empty()) break;
+
+            auto finished = running.top();
             running.pop();
-            time=finished.finish_time;
-            Task &t=tasks[finished.id];
-            auto &res=t.resource_taken;
-            available[res.resource_name_used]+=res.capacity_used;
+
+            time = finished.finish_time;
+
+            Task &t = tasks[finished.id];
+
+            auto &res = t.resource_taken;
+
+            // free resources
+            available[res.resource_name_used] += res.capacity_used;
+
+            // unlock neighbours
             for(auto &nbr : graph[finished.id]){
+
+                if(status[nbr] != 0) continue;
+
                 indegree[nbr]--;
 
-                if(indegree[nbr] == 0)
+                if(indegree[nbr] == 0){
                     ready.push(tasks[nbr]);
+                }
             }
         }
     }
+
     return execution_order;
 }
-
 
 int main() {
     ios_base::sync_with_stdio(false);
@@ -223,6 +308,7 @@ int main() {
     unordered_map<string,Resource> resources;// this map will store the resource name and their total capacity
     cin.tie(NULL);
     unordered_map<string,int> status;
+    unordered_map<string,int> task_start_time;
     while(true){
     string line;
     getline(cin,line);
@@ -283,8 +369,17 @@ int main() {
         // But we need actual execution order which is based on the priority and also on the resources available and also on the dependencies
         vector<pair<string, pair<int, int>>> result=schedule_tasks(tasks,resources,status);
         for(auto it:result){
-            cout<<"STARTED"<<it.first<<" "<<it.second.first<<endl;
-            cout<<"COMPLETED"<<it.first<<" "<<it.second.second<<endl;
+            cout<<"STARTED"<<" "<<it.first<<" "<<it.second.first<<endl;
+            if(it.second.second==-1 && status[it.first]==-1){
+                cout<<"FAILED"<<" "<<it.first<<" "<<it.second.first<<"failed"<<endl;
+                continue;
+            }
+            if(status[it.first]==-2){
+                cout<<"FAILED"<<" "<<it.first<<" "<<it.second.first<<"dependency_failed"<<endl;
+                continue;
+            }
+            cout<<"COMPLETED"<<" "<<it.first<<" "<<it.second.second<<endl;
+            task_start_time[it.first]=it.second.first;
         }
         cout<<endl;
     }
@@ -294,7 +389,16 @@ int main() {
             return 0;
         }
         if(status.find(v[1])!=status.end()){
-            cout<<"COMPLETED"<<endl;
+            cout<<"COMPLETED"<<task_start_time[v[1]]<<" "<<task_start_time[v[1]]+tasks[v[1]].duration<<endl;
+        } 
+        if(status.find(v[1])==status.end()){
+            cout<<v[1]<<": "<<"PENDING"<<endl;
+        }
+        if(status[v[1]]==-1){
+            cout<<v[1]<<": "<<"FAILED"<<<<"failed"<<endl;
+        }
+        if(status[v[1]]==-2){
+            cout<<v[1]<<": "<<"FAILED"<<" "<<"DEPENDENCY_FAILED"<<endl;
         }
     }
     else if(v[0]=="ORDER"){
@@ -305,16 +409,32 @@ int main() {
         cout<<endl;
     }
     else if(v[0]=="FAIL"){
-        cout<<"FAIL"<<endl;
+        if(v.size()<2){
+            cout<<"Invalid FAIL command format!"<<endl;
+            return 0;
+        }
+        if(tasks.find(v[1])==tasks.end()){
+            cout<<"Task not found!"<<endl;
+            return 0;
+        }
+        tasks[v[1]].fail=1;
     }
     else if(v[0]=="RETRY"){
-        cout<<"RETRY"<<endl;
+        if(v.size()<2){
+            cout<<"Invalid RETRY command format!"<<endl;
+            return 0;
+        }
+        if(tasks.find(v[1])==tasks.end()){
+            cout<<"Task not found!"<<endl;
+            return 0;
+        }
+        tasks[v[1]].retries++;
     }else if(v[0]=="END"){
         break;
     }
+}
+    return 0;
 } 
 
-    // print_tasks(tasks);
-    return 0;
-}
+
 
