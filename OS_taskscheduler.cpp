@@ -142,7 +142,7 @@ vector<string> order_status(unordered_map<string,Task>& tasks){
 
 // scheduling on the basis of priority and also on the basis of resources available and also on the basis of dependencies
 // let us first implement this considering only one resource and then we will move on to multiple resources
-vector<string> schedule_tasks(unordered_map<string,Task>& tasks, unordered_map<string,Resource>& resources){
+vector<pair<string,pair<int,int>>> schedule_tasks(unordered_map<string,Task>& tasks, unordered_map<string,Resource>& resources,unordered_map<string,int>& status){
     vector<string> topo_order=order_status(tasks);
     if(topo_order.size()==1 && topo_order[0]=="CYCLE DETECTED"){
         cout<<"CYCLE DETECTED"<<endl;
@@ -170,7 +170,7 @@ vector<string> schedule_tasks(unordered_map<string,Task>& tasks, unordered_map<s
 
     priority_queue<RunningTask,vector<RunningTask>,finish_cmp> running;
     int time=0;
-    vector<string> execution_order;
+    vector<pair<string,pair<int,int>>> execution_order;
 
     unordered_map<string,int> available;
 
@@ -188,7 +188,8 @@ vector<string> schedule_tasks(unordered_map<string,Task>& tasks, unordered_map<s
                 ready.pop();
                 available[res.resource_name_used]-=res.capacity_used;
                 running.push({t.id,time+t.duration});
-                execution_order.push_back(t.id);
+                execution_order.push_back({t.id,{time,time+t.duration}});
+                status[t.id]=1; // If the task is stored in this map, it means that the task has started as well as completed
                 started=true;
             }else{
                 break;
@@ -221,6 +222,7 @@ int main() {
     unordered_map<string,Task> tasks;
     unordered_map<string,Resource> resources;// this map will store the resource name and their total capacity
     cin.tie(NULL);
+    unordered_map<string,int> status;
     while(true){
     string line;
     getline(cin,line);
@@ -279,17 +281,28 @@ int main() {
     else if(v[0]=="RUN"){
         // vector<string> topo_order=order_status(tasks); // this only stores the topological order
         // But we need actual execution order which is based on the priority and also on the resources available and also on the dependencies
-        vector<string> result=schedule_tasks(tasks,resources);
+        vector<pair<string, pair<int, int>>> result=schedule_tasks(tasks,resources,status);
         for(auto it:result){
-            cout<<it<<" ";
+            cout<<"STARTED"<<it.first<<" "<<it.second.first<<endl;
+            cout<<"COMPLETED"<<it.first<<" "<<it.second.second<<endl;
         }
         cout<<endl;
     }
     else if(v[0]=="STATUS"){
-        cout<<"STATUS"<<endl;
+        if(v.size()<2){
+            cout<<"Invalid STATUS command format!"<<endl;
+            return 0;
+        }
+        if(status.find(v[1])!=status.end()){
+            cout<<"COMPLETED"<<endl;
+        }
     }
     else if(v[0]=="ORDER"){
-        cout<<"ORDER"<<endl;
+        vector<string> topo_order=order_status(tasks);
+        for(auto it:topo_order){
+            cout<<it<<" ";
+        }
+        cout<<endl;
     }
     else if(v[0]=="FAIL"){
         cout<<"FAIL"<<endl;
@@ -297,7 +310,6 @@ int main() {
     else if(v[0]=="RETRY"){
         cout<<"RETRY"<<endl;
     }else if(v[0]=="END"){
-        cout<<"END"<<endl;
         break;
     }
 } 
