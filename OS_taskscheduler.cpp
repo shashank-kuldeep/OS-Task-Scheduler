@@ -39,9 +39,8 @@ struct Task{
     int priority=0;
     vector<string> deps;
     Resource_usage resource_taken; // resources required
-    bool fail=0;
-    int retries=0; // retries will only come into picture if there is any failure of the task
-    // If the retries are 0, then definitely the task will be marked as failed and the dependents of this task will fail too
+    bool fail=false;
+    int retries=0;
 };
 
 vector<string> input_func(string line){
@@ -54,19 +53,19 @@ vector<string> input_func(string line){
     return ans;
 }
 
-void print_tasks(const unordered_map<string,Task>& tasks){
-    for(auto it:tasks){
-        cout<<"Task ID: "<<it.second.id<<" Duration: "<<it.second.duration<<" Priority: "<<it.second.priority<<endl;
-        if(!it.second.deps.empty()){
-            cout<<"Dependencies: ";
-            for(auto dep:it.second.deps){
-                cout<<dep<<" ";
-            }
-            cout<<endl;
-        }
-    }
+// void print_tasks(const unordered_map<string,Task>& tasks){
+//     for(auto it:tasks){
+//         cout<<"Task ID: "<<it.second.id<<" Duration: "<<it.second.duration<<" Priority: "<<it.second.priority<<endl;
+//         if(!it.second.deps.empty()){
+//             cout<<"Dependencies: ";
+//             for(auto dep:it.second.deps){
+//                 cout<<dep<<" ";
+//             }
+//             cout<<endl;
+//         }
+//     }
 
-}
+// }
 
 // now we need to make the graph and also need to check the dependency
 
@@ -110,7 +109,7 @@ unordered_map<string,vector<string>> generate_graph(const unordered_map<string,T
 }
 
 vector<string> order_status(unordered_map<string,Task>& tasks){
-    // we first need to check if there exists a cycle or not!
+    // this function creates a topological order of the tasks based on the dependencies
     if(tasks.empty()){
         throw runtime_error("User has not entered any task!");
     }
@@ -157,9 +156,8 @@ void propagate_failure(
 
         for(auto &nbr : graph[curr]){
             if(status[nbr] != 0) continue;
-
             status[nbr] = -2; // dependency_failed
-            execution_order.push_back({nbr,{time,-1}}); // mark as failed due to dependency
+            execution_order.push_back({nbr,{time,-2}}); // mark as failed due to dependency
             q.push(nbr);
         }
     }
@@ -177,6 +175,7 @@ vector<pair<string,pair<int,int>>> schedule_tasks(
     vector<string> topo_order = order_status(tasks);
     if(topo_order.size()==1 && topo_order[0]=="CYCLE DETECTED"){
         cout<<"CYCLE DETECTED"<<endl;
+        status["cycle"]=-1; // if there is a cyckle in the graph then the status of all the nodes will be PENDING and we can not execute any task, so we can just return an empty vector and also print the cycle detected message
         return {};
         // here we have to print the cycle in the lexicographical order
     }
@@ -214,9 +213,11 @@ vector<pair<string,pair<int,int>>> schedule_tasks(
 
     vector<pair<string,pair<int,int>>> execution_order;
 
+    // intial configuration is ready and running is empty and time is 0
+
     while(!ready.empty() || !running.empty()){
 
-        bool started = false;
+        bool started = false; // this variable basicaly differentiates the execution of the ready and the running priority queue
 
         while(!ready.empty()){
 
@@ -224,30 +225,67 @@ vector<pair<string,pair<int,int>>> schedule_tasks(
 
             auto &res = t.resource_taken;
 
-            // check resource availability
-            if(res.resource_name_used != "" &&
-                available[res.resource_name_used] < res.capacity_used)break;
+            if(t.fail){
+                if(t.retries > 0){
+                    // just report the failed message once and do the execution normally
+                    execution_order.push_back({t.id,{time,-1}}); // message reported as failed
+                    // now we need normal execution of this
+                    if(res.resource_name_used != "" &&
+                        available[res.resource_name_used] < res.capacity_used)break;
 
-            ready.pop();
+                    ready.pop();
 
-            if(res.resource_name_used != "")
-            available[res.resource_name_used] -= res.capacity_used;
+                    if(res.resource_name_used != "")
+                    if(available.find(res.resource_name_used) != available.end()) {
+                        available[res.resource_name_used] -= res.capacity_used;
+                    }
+                    // If the resource exists, then only it should be modified, otherwise we can assume that the resource is not required for this task
+                    running.push({t.id, time + t.duration});
 
-            running.push({t.id, time + t.duration});
+                    execution_order.push_back({t.id,{time,time + t.duration}});
 
-            execution_order.push_back({t.id,{time,time + t.duration}});
+                    status[t.id] = 1; 
 
-            status[t.id] = 1; 
+                    started = true;
+                }
+                else{
+                    // if there are no retries ,i.e., retried=0 then it means the task should be permanently failed
+                    // if the task is permanently failed, all it's dependencies should be failed as well
+                    execution_order.push_back({t.id,{time,-1}}); // message reported as failed
+                    status[t.id] = -1; 
+                    ready.pop();
+                    // this means task is permanently failed due to user input
+                    propagate_failure(t.id, graph, status, time, execution_order);
+                }
+            }
+            else{
+                if(res.resource_name_used != "" &&
+                    available[res.resource_name_used] < res.capacity_used)break;
 
-            started = true;
+                ready.pop();
+
+                if(available.find(res.resource_name_used) != available.end()) {
+                    available[res.resource_name_used] -= res.capacity_used;
+                }
+                // If the resource exists, then only it should be modified, otherwise we can assume that the resource is not required for this task
+                running.push({t.id, time + t.duration});
+
+                execution_order.push_back({t.id,{time,time + t.duration}});
+
+                status[t.id] = 1; 
+
+                started = true;
+            }
         }
 
         //  Advance time if nothing started
         if(!started){
 
+
             if(running.empty()) break;
 
             auto finished = running.top();
+
             running.pop();
 
             time = finished.finish_time;
@@ -257,7 +295,7 @@ vector<pair<string,pair<int,int>>> schedule_tasks(
             auto &res = t.resource_taken;
 
             // free resources
-            if(res.resource_name_used != "")
+            if(res.resource_name_used != "" && available.find(res.resource_name_used) != available.end())
             available[res.resource_name_used] += res.capacity_used;
 
             // unlock neighbours
@@ -282,7 +320,7 @@ int main() {
     unordered_map<string,Task> tasks;
     unordered_map<string,Resource> resources;// this map will store the resource name and their total capacity
     cin.tie(NULL);
-    unordered_map<string,int> status;
+    unordered_map<string,int> status; // stores status corresponding to the task_id.
     unordered_map<string,int> task_start_time;
     while(true){
     string line;
@@ -344,20 +382,21 @@ int main() {
     }
     else if(v[0]=="RUN"){
         // vector<string> topo_order=order_status(tasks); // this only stores the topological order
+        // status=-1 means the task is failed, status=-2 means the task is dependency failed
         // But we need actual execution order which is based on the priority and also on the resources available and also on the dependencies
         vector<pair<string, pair<int, int>>> result=schedule_tasks(tasks,resources,status);
         for(auto it:result){
-            cout<<"STARTED"<<" "<<it.first<<" "<<it.second.first<<endl;
-            if(it.second.second==-1 && status[it.first]==-1){
-                cout<<"FAILED"<<" "<<it.first<<" "<<it.second.first<<" failed"<<endl;
-                continue;
-            }
-            if(status.find(it.first) != status.end() && status[it.first]==-2){
+            if(it.second.second==-2){
                 cout<<"FAILED"<<" "<<it.first<<" "<<it.second.first<<" dependency_failed"<<endl;
                 continue;
             }
+            cout<<"STARTED"<<" "<<it.first<<" "<<it.second.first<<endl;
+            if(it.second.second==-1){
+                cout<<"FAILED"<<" "<<it.first<<" "<<it.second.first<<" failed"<<endl;
+                continue;
+            }
             cout<<"COMPLETED"<<" "<<it.first<<" "<<it.second.second<<endl;
-            task_start_time[it.first]=it.second.first;
+            task_start_time[it.first]=it.second.first; // storing the start time of each task
         }
         cout<<endl;
     }
@@ -365,19 +404,17 @@ int main() {
         if(tasks.find(v[1])==tasks.end()){
             cout<<"Unknown task!"<<endl;
         }
-        else if(status.find(v[1]) == status.end()){
-            cout<<v[1]<<": PENDING"<<endl;
+        else if(status.find("cycle")!=status.end() && status["cycle"]==-1){
+            cout<<"PENDING"<<endl;
         }
-        else if(status.find(v[1]) != status.end() && status[v[1]] == -1){
+        else if(status[v[1]]==-1){
             cout<<v[1]<<": FAILED failed"<<endl;
         }
-        else if(status.find(v[1]) != status.end() && status[v[1]] == -2){
+        else if(status[v[1]]==-2){
             cout<<v[1]<<": FAILED dependency_failed"<<endl;
         }
         else{
-            cout<<v[1]<<": COMPLETED "
-                <<task_start_time[v[1]]<<" "
-                <<task_start_time[v[1]] + tasks[v[1]].duration<<endl;
+            cout<<v[1]<<": COMPLETED "<<task_start_time[v[1]]<<endl;
         }
     }
     else if(v[0]=="ORDER"){
@@ -396,7 +433,7 @@ int main() {
             cout<<"Task not found!"<<endl;
             return 0;
         }
-        tasks[v[1]].fail=1;
+        tasks[v[1]].fail=true;
     }
     else if(v[0]=="RETRY"){
         if(v.size()<2){
