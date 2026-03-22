@@ -147,7 +147,7 @@ void propagate_failure(
     string id,
     unordered_map<string, vector<string>>& graph,
     unordered_map<string,int>& status,
-    int time
+    int time,vector<pair<string,pair<int,int>>>& execution_order
 ){
     queue<string> q;
     q.push(id);
@@ -159,7 +159,7 @@ void propagate_failure(
             if(status[nbr] != 0) continue;
 
             status[nbr] = -2; // dependency_failed
-
+            execution_order.push_back({nbr,{time,-1}}); // mark as failed due to dependency
             q.push(nbr);
         }
     }
@@ -178,6 +178,7 @@ vector<pair<string,pair<int,int>>> schedule_tasks(
     if(topo_order.size()==1 && topo_order[0]=="CYCLE DETECTED"){
         cout<<"CYCLE DETECTED"<<endl;
         return {};
+        // here we have to print the cycle in the lexicographical order
     }
 
     auto indegree = generate_indegree(tasks);
@@ -221,49 +222,22 @@ vector<pair<string,pair<int,int>>> schedule_tasks(
 
             Task t = ready.top();
 
-            // agar already failed hai toh usko skip karo
-            if(status[t.id] != 0){
-                execution_order.push_back({t.id,{time,-1}}); // mark as failed in execution order
-                ready.pop();
-                continue;
-            }
-
             auto &res = t.resource_taken;
 
             // check resource availability
-            if(available[res.resource_name_used] < res.capacity_used)
-                break;
+            if(res.resource_name_used != "" &&
+                available[res.resource_name_used] < res.capacity_used)break;
 
             ready.pop();
 
-            // FAILURE CASE
-            if(t.fail){
-
-                execution_order.push_back({t.id,{time,-1}});
-
-                if(tasks[t.id].retries > 0){
-                    tasks[t.id].retries--;
-                    // retry immediately at same tick
-                    ready.push(tasks[t.id]);
-                }
-                else{
-                    status[t.id] = -1; // permanent failure
-                    propagate_failure(t.id, graph, status, time);
-                }
-
-                started = true;
-                continue;
-            }
-
-            // NORMAL EXECUTION
-
+            if(res.resource_name_used != "")
             available[res.resource_name_used] -= res.capacity_used;
 
             running.push({t.id, time + t.duration});
 
             execution_order.push_back({t.id,{time,time + t.duration}});
 
-            status[t.id] = 1; // completed (will actually complete later)
+            status[t.id] = 1; 
 
             started = true;
         }
@@ -283,6 +257,7 @@ vector<pair<string,pair<int,int>>> schedule_tasks(
             auto &res = t.resource_taken;
 
             // free resources
+            if(res.resource_name_used != "")
             available[res.resource_name_used] += res.capacity_used;
 
             // unlock neighbours
@@ -318,14 +293,17 @@ int main() {
         return 0;
     }
     if(v[0]=="TASK"){
-        if(v.size()<4){
+        if(v.size()<3){
             cout<<"Invalid TASK command format!"<<endl;
             return 0;
+            // because priority by default is set to be 0, so we can have only 3 parameters in the input
         }
         Task t;
         t.id=v[1];
         t.duration=stoi(v[2]);
-        t.priority=stoi(v[3]);
+        if(v.size()>3){
+            t.priority=stoi(v[3]);
+        }
         tasks[t.id]=t;
     }
     else if(v[0]=="DEPEND"){
@@ -371,11 +349,11 @@ int main() {
         for(auto it:result){
             cout<<"STARTED"<<" "<<it.first<<" "<<it.second.first<<endl;
             if(it.second.second==-1 && status[it.first]==-1){
-                cout<<"FAILED"<<" "<<it.first<<" "<<it.second.first<<"failed"<<endl;
+                cout<<"FAILED"<<" "<<it.first<<" "<<it.second.first<<" failed"<<endl;
                 continue;
             }
-            if(status[it.first]==-2){
-                cout<<"FAILED"<<" "<<it.first<<" "<<it.second.first<<"dependency_failed"<<endl;
+            if(status.find(it.first) != status.end() && status[it.first]==-2){
+                cout<<"FAILED"<<" "<<it.first<<" "<<it.second.first<<" dependency_failed"<<endl;
                 continue;
             }
             cout<<"COMPLETED"<<" "<<it.first<<" "<<it.second.second<<endl;
@@ -384,21 +362,22 @@ int main() {
         cout<<endl;
     }
     else if(v[0]=="STATUS"){
-        if(v.size()<2){
-            cout<<"Invalid STATUS command format!"<<endl;
-            return 0;
+        if(tasks.find(v[1])==tasks.end()){
+            cout<<"Unknown task!"<<endl;
         }
-        if(status.find(v[1])!=status.end()){
-            cout<<"COMPLETED"<<task_start_time[v[1]]<<" "<<task_start_time[v[1]]+tasks[v[1]].duration<<endl;
-        } 
-        if(status.find(v[1])==status.end()){
-            cout<<v[1]<<": "<<"PENDING"<<endl;
+        else if(status.find(v[1]) == status.end()){
+            cout<<v[1]<<": PENDING"<<endl;
         }
-        if(status[v[1]]==-1){
-            cout<<v[1]<<": "<<"FAILED"<<<<"failed"<<endl;
+        else if(status.find(v[1]) != status.end() && status[v[1]] == -1){
+            cout<<v[1]<<": FAILED failed"<<endl;
         }
-        if(status[v[1]]==-2){
-            cout<<v[1]<<": "<<"FAILED"<<" "<<"DEPENDENCY_FAILED"<<endl;
+        else if(status.find(v[1]) != status.end() && status[v[1]] == -2){
+            cout<<v[1]<<": FAILED dependency_failed"<<endl;
+        }
+        else{
+            cout<<v[1]<<": COMPLETED "
+                <<task_start_time[v[1]]<<" "
+                <<task_start_time[v[1]] + tasks[v[1]].duration<<endl;
         }
     }
     else if(v[0]=="ORDER"){
